@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+
+<html lang="ru">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Project City</title>
+
+<style>
+
+*{box-sizing:border-box}
+
+body{margin:0;overflow:hidden;font-family:Arial;background:#8ed4f1}
+
+#game{position:fixed;inset:0}
+
+#hud{position:absolute;top:12px;left:10px;right:10px;display:flex;gap:7px;flex-wrap:wrap;pointer-events:none}
+
+.info{background:white;padding:10px 12px;border-radius:13px;font-weight:bold}
+
+#menu{position:absolute;bottom:10px;left:10px;right:10px;background:#ffffffed;padding:12px;border-radius:18px}
+
+h3{margin:0 0 9px}
+
+#buttons{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+
+button{border:0;border-radius:12px;padding:12px 4px;background:#287be0;color:white;font-weight:bold;font-size:13px}
+
+button:disabled{opacity:.4}
+
+#status{font-size:12px;color:#40536a;margin:7px 0}
+
+</style>
+
+</head>
+
+<body>
+
+<div id="game"></div>
+
+<div id="hud">
+
+<div class="info">💰 <span id="money">500</span></div>
+
+<div class="info">⚡ <span id="energy">100</span></div>
+
+<div class="info">🏙️ Уровень <span id="level">1</span></div>
+
+</div>
+
+<div id="menu">
+
+<h3>🏗️ Project City</h3>
+
+<div id="status">Построй свой первый город!</div>
+
+<div id="buttons">
+
+<button onclick="build('house')">🏠 Дом · 100</button>
+
+<button onclick="build('shop')">🏪 Магазин · 180</button>
+
+<button onclick="build('factory')">🏭 Завод · 300</button>
+
+<button onclick="upgrade()" id="up" disabled>⬆️ Улучшить</button>
+
+<button onclick="collect()">💰 Доход</button>
+
+<button onclick="save()">💾 Сохранить</button>
+
+</div>
+
+</div>
+
+<script type="module">
+
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const scene=new THREE.Scene();
+
+scene.background=new THREE.Color(0x8ed4f1);
+
+const camera=new THREE.PerspectiveCamera(48,innerWidth/innerHeight,.1,100);
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+
+renderer.setSize(innerWidth,innerHeight);
+
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+
+document.querySelector('#game').appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x718c64,2));
+
+const sun=new THREE.DirectionalLight(0xffffff,2);
+
+sun.position.set(-8,15,10);
+
+scene.add(sun);
+
+function mat(c){return new THREE.MeshStandardMaterial({color:c})}
+
+function block(w,h,d,c,x,y,z){
+
+const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));
+
+m.position.set(x,y,z);scene.add(m);return m;
+
+}
+
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(44,44),mat(0x78c96b));
+
+ground.rotation.x=-Math.PI/2;scene.add(ground);
+
+block(44,.08,5,0x596574,0,.05,0);
+
+block(5,.08,44,0x596574,0,.05,0);
+
+function tree(x,z){
+
+block(.25,.7,.25,0x89552f,x,.35,z);
+
+const t=new THREE.Mesh(new THREE.SphereGeometry(.55,8,7),mat(0x269b50));
+
+t.position.set(x,1,z);scene.add(t);
+
+}
+
+[[-13,-12],[-11,11],[13,-12],[12,12],[-17,4],[17,-4],[-8,-17],[8,17]].forEach(p=>tree(...p));
+
+let money=500,energy=100,level=1,earned=0;
+
+let buildings=[],selected=null;
+
+const spots=[[-8,-8],[-4,-8],[4,-8],[8,-8],[-8,8],[-4,8],[4,8],[8,8],[-12,-4],[12,4],[-12,4],[12,-4]];
+
+const costs={house:100,shop:180,factory:300};
+
+const incomes={house:8,shop:16,factory:28};
+
+const names={house:'Дом',shop:'Магазин',factory:'Завод'};
+
+const colors={house:0xffc66d,shop:0x62b7ed,factory:0xb7a6d9};
+
+function refresh(){
+
+money= Math.max(0,money);
+
+document.querySelector('#money').textContent=money;
+
+document.querySelector('#energy').textContent=energy;
+
+document.querySelector('#level').textContent=level;
+
+document.querySelector('#up').disabled=!selected||money<selected.userData.cost*selected.userData.level*.8;
+
+}
+
+function makeBuilding(type,x,z,lvl=1){
+
+const g=new THREE.Group();
+
+const h=(type==='house'?1.5:type==='shop'?2:2.5)*(1+(lvl-1)*.18);
+
+const w=type==='factory'?2.4:1.8;
+
+const d=type==='factory'?2.2:1.8;
+
+const base=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(colors[type]));
+
+base.position.y=h/2;g.add(base);
+
+if(type==='house'){
+
+const roof=new THREE.Mesh(new THREE.ConeGeometry(1.35,.9,4),mat(0xd65b45));
+
+roof.position.y=h+.4;roof.rotation.y=Math.PI/4;g.add(roof);
+
+}
+
+if(type==='shop'){
+
+const a=new THREE.Mesh(new THREE.BoxGeometry(2,.2,.5),mat(0xffffff));
+
+a.position.set(0,h*.55,1);g.add(a);
+
+}
+
+if(type==='factory'){
+
+const c=new THREE.Mesh(new THREE.BoxGeometry(.4,1,.4),mat(0x68758b));
+
+c.position.set(.6,h+.4,-.5);g.add(c);
+
+}
+
+g.position.set(x,0,z);
+
+g.userData={type,level:lvl,cost:costs[type],income:incomes[type]};
+
+scene.add(g);buildings.push(g);return g;
+
+}
+
+function message(t){document.querySelector('#status').textContent=t}
+
+function build(type){
+
+if(money<costs[type])return message('Недостаточно денег!');
+
+const spot=spots.find(([x,z])=>!buildings.some(b=>Math.abs(b.position.x-x)<.5&&Math.abs(b.position.z-z)<.5));
+
+if(!spot)return message('Нет свободного места!');
+
+money-=costs[type];selected=makeBuilding(type,...spot);
+
+showSelection();refresh();message('Здание построено!');
+
+}
+
+function showSelection(){
+
+message(selected?names[selected.userData.type]+' · уровень '+selected.userData.level:'Построй свой первый город!');
+
+}
+
+function upgrade(){
+
+if(!selected)return;
+
+const cost=Math.ceil(selected.userData.cost*selected.userData.level*.8);
+
+if(money<cost)return message('Недостаточно денег!');
+
+money-=cost;
+
+const b=selected,x=b.position.x,z=b.position.z;
+
+const type=b.userData.type,lvl=b.userData.level+1;
+
+scene.remove(b);buildings.splice(buildings.indexOf(b),1);
+
+selected=makeBuilding(type,x,z,lvl);showSelection();refresh();
+
+}
+
+function collect(){
+
+const income=buildings.reduce((s,b)=>s+b.userData.income*b.userData.level,0);
+
+if(!income)return message('Сначала построй здания!');
+
+money+=income;earned+=income;
+
+level=1+Math.floor(earned/500);energy=Math.max(0,energy-1);
+
+refresh();message('Получено '+income+' монет!');
+
+}
+
+function save(){
+
+const data={money,energy,level,earned,buildings:buildings.map(b=>({type:b.userData.type,x:b.position.x,z:b.position.z,level:b.userData.level}))};
+
+localStorage.setItem('projectCitySave',JSON.stringify(data));
+
+message('Игра сохранена!');
+
+}
+
+function load(){
+
+try{
+
+const d=JSON.parse(localStorage.getItem('projectCitySave'));
+
+if(!d)return;
+
+money=d.money;energy=d.energy;level=d.level;earned=d.earned;
+
+d.buildings.forEach(b=>makeBuilding(b.type,b.x,b.z,b.level));
+
+}catch(e){}
+
+}
+
+window.build=build;window.upgrade=upgrade;window.collect=collect;window.save=save;
+
+load();refresh();
+
+let theta=.75,phi=1,radius=24;
+
+function cameraUpdate(){
+
+phi=Math.max(.35,Math.min(1.4,phi));
+
+radius=Math.max(10,Math.min(38,radius));
+
+camera.position.set(radius*Math.sin(phi)*Math.sin(theta),radius*Math.cos(phi),radius*Math.sin(phi)*Math.cos(theta));
+
+camera.lookAt(0,0,0);
+
+}
+
+cameraUpdate();
+
+const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();
+
+let drag=null;
+
+function selectAt(x,y){
+
+const r=renderer.domElement.getBoundingClientRect();
+
+pointer.x=(x-r.left)/r.width*2-1;
+
+pointer.y=-(y-r.top)/r.height*2+1;
+
+ray.setFromCamera(pointer,camera);
+
+const hits=ray.intersectObjects(buildings,true);
+
+if(!hits.length){selected=null;showSelection();refresh();return}
+
+let obj=hits[0].object;
+
+while(obj.parent&&!obj.userData.type)obj=obj.parent;
+
+selected=obj.userData.type?obj:null;
+
+showSelection();refresh();
+
+}
+
+renderer.domElement.addEventListener('pointerdown',e=>{
+
+drag={x:e.clientX,y:e.clientY,lastX:e.clientX,lastY:e.clientY,moved:false};
+
+});
+
+renderer.domElement.addEventListener('pointermove',e=>{
+
+if(!drag)return;
+
+const dx=e.clientX-drag.lastX,dy=e.clientY-drag.lastY;
+
+if(Math.abs(e.clientX-drag.x)+Math.abs(e.clientY-drag.y)>5)drag.moved=true;
+
+if(drag.moved){theta-=dx*.008;phi+=dy*.006;cameraUpdate()}
+
+drag.lastX=e.clientX;drag.lastY=e.clientY;
+
+});
+
+renderer.domElement.addEventListener('pointerup',e=>{
+
+if(drag&&!drag.moved)selectAt(e.clientX,e.clientY);
+
+drag=null;
+
+});
+
+renderer.domElement.addEventListener('wheel',e=>{
+
+radius+=e.deltaY*.02;cameraUpdate();
+
+},{passive:true});
+
+let pinch=0;
+
+renderer.domElement.addEventListener('touchmove',e=>{
+
+if(e.touches.length===2){
+
+const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+
+if(pinch)radius+=(pinch-d)*.035;
+
+pinch=d;cameraUpdate();
+
+}
+
+},{passive:true});
+
+renderer.domElement.addEventListener('touchend',()=>pinch=0);
+
+function animate(){requestAnimationFrame(animate);renderer.render(scene,camera)}
+
+animate();
+
+addEventListener('resize',()=>{
+
+camera.aspect=innerWidth/innerHeight;
+
+camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);
+
+});
+
+</script>
+
+</body>
+
+</html>
